@@ -6,6 +6,7 @@ import type { Study } from "./ExperimentControls";
 type IndividualFormulaStripProps = {
   params: Parameters;
   study: Study;
+  validity?: ReturnType<typeof guarantees>;
   active: MathId | null;
   onSelect: (id: MathId) => void;
 };
@@ -13,10 +14,11 @@ type IndividualFormulaStripProps = {
 export default function IndividualFormulaStrip({
   params,
   study,
+  validity: providedValidity,
   active,
   onSelect,
 }: IndividualFormulaStripProps) {
-  const validity = guarantees(params);
+  const validity = providedValidity ?? guarantees(params);
   const dynamics = dynamicsOf(params);
   const token = (id: MathId, tex: string) => (
     <MathToken id={id} tex={tex} active={active} onSelect={onSelect} />

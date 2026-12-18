@@ -104,8 +104,18 @@ function validate(p: CollectiveParameters) {
     throw new RangeError("Parameters must be finite and weights nonnegative");
 }
 
+type EigenMode = { vector: number[]; rate: number };
+
+type PreparedCollective = {
+  params: CollectiveParameters;
+  target: Point;
+  spectrum: EigenMode[];
+  decayRate: number;
+  initialResidual: number;
+};
+
 /** Exact mean mode plus a symmetric 2x2 eigendecomposition on its orthogonal complement. */
-function modes(p: CollectiveParameters) {
+function modes(p: CollectiveParameters): EigenMode[] {
   const [w01, w02, w12] = p.gamma;
   const a = 2 * w01 + (w02 + w12) / 2;
   const d = 1.5 * (w02 + w12);
@@ -133,6 +143,11 @@ function modes(p: CollectiveParameters) {
   ];
 }
 
+function decayRateFromModes(spectrum: readonly EigenMode[]): number {
+  const rates = spectrum.map((m) => m.rate).filter((rate) => rate > 0);
+  return 2 * Math.min(1, ...rates);
+}
+
 export function collectiveGuarantees(p: CollectiveParameters): {
   connected: boolean;
   alignment: boolean;
@@ -145,10 +160,7 @@ export function collectiveGuarantees(p: CollectiveParameters): {
   const connected = p.gamma.filter((w) => w > 0).length >= 2;
   const lub = etaOf(p) > 0;
   const alignment = lub || connected;
-  const rates = modes(p)
-    .map((m) => m.rate)
-    .filter((rate) => rate > 0);
-  const decayRate = 2 * Math.min(1, ...rates);
+  const decayRate = decayRateFromModes(modes(p));
   const result = lub
     ? "この具体モデルでは、全員に同じ既知LUBへの正の引力が働くためLUBへ収束します。"
     : alignment
@@ -162,12 +174,12 @@ export function collectiveGuarantees(p: CollectiveParameters): {
   return { connected, alignment, lub, decayRate, reason };
 }
 
-function costs(
+function costsWithTarget(
   positions: Point[],
   personal: number[],
   p: CollectiveParameters,
+  target: Point,
 ) {
-  const target = lubOf(p.worlds);
   // V_i = 1/2 dist(r_i, [-1,1])² in this concrete realization.
   const personalCosts = personal.map((r) => (r - clip(r)) ** 2 / 2);
   const pairCosts = EDGE_PAIRS.map(
@@ -189,25 +201,35 @@ function costs(
   };
 }
 
-/** Direct evaluation from initial conditions: seeking never accumulates integration error. */
-export function sampleCollective(
-  time: number,
-  p: CollectiveParameters,
-): CollectiveSample {
+function prepareCollective(p: CollectiveParameters): PreparedCollective {
   validate(p);
-  if (!Number.isFinite(time)) throw new RangeError("Time must be finite");
-  const t = Math.max(0, time);
   const target = lubOf(p.worlds);
+  const spectrum = modes(p);
+  const decayRate = decayRateFromModes(spectrum);
+  const initialResidual = Math.max(
+    costsWithTarget(p.initial, p.personalInitial, p, target).total - p.theta,
+    0,
+  );
+  return { params: p, target, spectrum, decayRate, initialResidual };
+}
+
+function sampleCollectiveAt(
+  time: number,
+  prepared: PreparedCollective,
+): CollectiveSample {
+  if (!Number.isFinite(time)) throw new RangeError("Time must be finite");
+  const { params: p, target, spectrum, decayRate, initialResidual } = prepared;
+  const t = Math.max(0, time);
+  const eta = etaOf(p);
   const personal = p.personalInitial.map(
     (r) => clip(r) + (r - clip(r)) * Math.exp(-t),
   );
   const positions = p.initial.map((z) => ({ ...z }));
   if (t > 0) {
-    const spectrum = modes(p);
     for (const axis of ["x", "y"] as const) {
       const values = spectrum.map(({ vector, rate }) => {
         const initial = sum(vector.map((q, i) => q * p.initial[i][axis]));
-        const forcing = sum(vector.map((q) => q * etaOf(p) * target[axis]));
+        const forcing = sum(vector.map((q) => q * eta * target[axis]));
         return rate === 0
           ? initial
           : Math.exp(-rate * t) * initial +
@@ -218,10 +240,10 @@ export function sampleCollective(
       });
     }
   }
-  const values = costs(positions, personal, p);
+  const values = costsWithTarget(positions, personal, p, target);
   const gradients = positions.map((z) => ({
-    x: etaOf(p) * (z.x - target.x),
-    y: etaOf(p) * (z.y - target.y),
+    x: eta * (z.x - target.x),
+    y: eta * (z.y - target.y),
   }));
   EDGE_PAIRS.forEach(([i, j], edge) => {
     for (const axis of ["x", "y"] as const) {
@@ -234,11 +256,6 @@ export function sampleCollective(
   const derivative =
     -sum(personal.map((r) => (r - clip(r)) ** 2)) -
     sum(gradients.map((g) => g.x ** 2 + g.y ** 2));
-  const { decayRate } = collectiveGuarantees(p);
-  const initialResidual = Math.max(
-    costs(p.initial, p.personalInitial, p).total - p.theta,
-    0,
-  );
   const residualBound = initialResidual * Math.exp(-decayRate * t);
   return {
     time: t,
@@ -253,4 +270,21 @@ export function sampleCollective(
     residualBound,
     thresholdReached: values.total <= p.theta,
   };
+}
+
+/** Direct evaluation from initial conditions: seeking never accumulates integration error. */
+export function sampleCollective(
+  time: number,
+  p: CollectiveParameters,
+): CollectiveSample {
+  return sampleCollectiveAt(time, prepareCollective(p));
+}
+
+/** Batch evaluation sharing parameter validation, eigendecomposition, and initial residual. */
+export function sampleCollectiveSeries(
+  times: readonly number[],
+  p: CollectiveParameters,
+): CollectiveSample[] {
+  const prepared = prepareCollective(p);
+  return times.map((time) => sampleCollectiveAt(time, prepared));
 }

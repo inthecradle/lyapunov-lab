@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type {
   CollectiveParameters,
   CollectiveSample,
@@ -5,6 +6,7 @@ import type {
 import { COLLECTIVE_DURATION } from "../model/collective";
 import { COLLECTIVE_INTRO_DURATION } from "../model/collectiveIntro";
 import { collectiveAgentCostAxisMax } from "../model/collectivePlayback";
+import { pointsToPath } from "../utils/svg";
 import {
   formatCollectiveValue,
   type CollectiveFocus,
@@ -33,31 +35,50 @@ export default function CollectiveTimeGraph({
   const playbackTime = time / playbackRate;
   const potentialName = theorem === 2 ? "ℒ" : "ℒ_A";
   const thresholdName = theorem === 2 ? "θ" : "θ_A";
-  const maxValue =
-    theorem === 2
-      ? collectiveAgentCostAxisMax(parameters)
-      : Math.max(
-          0.1,
-          parameters.theta,
-          ...samples.map((s) => Math.max(s.total, s.bound)),
-        ) * 1.12;
+  const maxValue = useMemo(
+    () =>
+      theorem === 2
+        ? collectiveAgentCostAxisMax(parameters)
+        : Math.max(
+            0.1,
+            parameters.theta,
+            ...samples.map((s) => Math.max(s.total, s.bound)),
+          ) * 1.12,
+    [theorem, parameters, samples],
+  );
   const gx = (t: number) => 48 + (t / COLLECTIVE_DURATION) * 390;
   const gy = (v: number) => 233 - (v / maxValue) * 192;
-  const series = [
-    { id: "individual" as const, label: "個人", color: "#8da7ff" },
-    { id: "social" as const, label: "不一致", color: "#ffcc80" },
-    ...(theorem === 3
-      ? [{ id: "abstraction" as const, label: "LUB残差", color: "#d3a6ff" }]
-      : []),
-    { id: "total" as const, label: `合計 ${potentialName}`, color: "#65e6d0" },
-  ];
-  const line = (key: CollectiveSeries | "bound") =>
-    samples
-      .map(
-        (s, i) =>
-          `${i ? "L" : "M"}${gx(s.time).toFixed(2)},${gy(s[key] ?? 0).toFixed(2)}`,
-      )
-      .join(" ");
+  const series = useMemo(
+    () => [
+      { id: "individual" as const, label: "個人", color: "#8da7ff" },
+      { id: "social" as const, label: "不一致", color: "#ffcc80" },
+      ...(theorem === 3
+        ? [{ id: "abstraction" as const, label: "LUB残差", color: "#d3a6ff" }]
+        : []),
+      {
+        id: "total" as const,
+        label: `合計 ${potentialName}`,
+        color: "#65e6d0",
+      },
+    ],
+    [theorem, potentialName],
+  );
+  const paths = useMemo(() => {
+    const toPath = (key: CollectiveSeries | "bound") =>
+      pointsToPath(
+        samples.map((s) => ({
+          x: gx(s.time),
+          y: 233 - ((s[key] ?? 0) / maxValue) * 192,
+        })),
+      );
+    return {
+      individual: toPath("individual"),
+      social: toPath("social"),
+      abstraction: toPath("abstraction"),
+      total: toPath("total"),
+      bound: toPath("bound"),
+    };
+  }, [samples, maxValue]);
   return (
     <article className="cl-panel cl-graph-panel">
       <div className="cl-heading">
@@ -106,7 +127,7 @@ export default function CollectiveTimeGraph({
         {series.map((s) => (
           <path
             key={s.id}
-            d={line(s.id)}
+            d={paths[s.id]}
             fill="none"
             stroke={s.color}
             strokeWidth={focus === s.id ? 3 : s.id === "total" ? 2.3 : 1.5}
@@ -124,7 +145,7 @@ export default function CollectiveTimeGraph({
         />
         <path
           data-testid="collective-bound"
-          d={line("bound")}
+          d={paths.bound}
           fill="none"
           stroke="#dce6f0"
           strokeWidth="1.2"

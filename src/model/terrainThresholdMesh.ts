@@ -1,11 +1,7 @@
 import type { Point } from "./collective";
 import { clipUnitSquare } from "./clipPolygon";
 import type { terrainThreshold } from "./terrainThreshold";
-
-const path = (points: Point[], close = false) =>
-  points
-    .map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(2)},${p.y.toFixed(2)}`)
-    .join(" ") + (close ? " Z" : "");
+import { pointsToPath } from "../utils/svg";
 
 const UNIT_CORNERS: Point[] = [
   { x: 0, y: 0 },
@@ -90,14 +86,14 @@ export function terrainThresholdMesh(
       ].map(project);
       patches.push({
         key: `${i}-${ring}`,
-        d: path(vertices, true),
+        d: pointsToPath(vertices, true),
         depth: vertices.reduce((sum, p) => sum + p.depth, 0) / 4,
       });
     }
   }
   return {
     patches: patches.sort((a, b) => a.depth - b.depth),
-    boundary: path(boundary.map(project), true),
+    boundary: pointsToPath(boundary.map(project), true),
     point: null,
     minX: Math.min(...boundary.map((p) => p.x)),
     maxX: Math.max(...boundary.map((p) => p.x)),

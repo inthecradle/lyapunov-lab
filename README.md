@@ -109,11 +109,34 @@ npm run format:check
 ## 主な構成
 
 ```text
-src/model/lyapunov.ts                             数学モデルと解析解
+src/App.tsx                                       定理1〜3のナビゲーションと画面全体の枠組み
+src/model/lyapunov.ts                             定理1の数学モデルと解析解
+src/proof.ts                                      比較評価の証明ステップ
+src/experimentProof.ts                            実験テーマごとの証明と保証表示
+src/interaction.ts                                数式と図の共通ID
+src/hooks/useIndividualPlayback.ts                定理1の再生時計とシーク制御
+src/components/IndividualLab.tsx                  定理1の実験画面・再生・学習ステップの統合
+src/components/IndividualFormulaStrip.tsx         定理1の数式バー表示
+src/components/IndividualProofPanel.tsx           定理1の証明ステップ表示
+src/components/ExperimentControls.tsx             実験テーマ・条件の切り替え
+src/components/StateSpace.tsx                     定理1の状態空間（3D／2D切替）
+src/components/StateSpace3D.tsx                   定理1の3D地形描画と操作
+src/components/StateSpace2D.tsx                   定理1の2D等高線・ベクトル場描画
+src/components/StateSpaceOverlays.tsx             定理1状態空間の共通オーバーレイとキー操作
+src/components/TimeGraph.tsx                      時間グラフと接線
+src/components/MathToken.tsx                      数式トークン
+src/components/ParameterControls.tsx              パラメータ操作
 src/model/collective.ts                           定理2・3の共有モデルと任意時刻の解
 src/model/collectiveTerrainMesh.ts                通常画面・ポップアップ共通の地形格子と配色
-src/components/CollectiveLab.tsx                  定理2・3の設定と画面の組み立て
 src/hooks/useCollectivePlayback.ts                導入・収束の時計と再生・シーク・表示切替
+src/components/CollectiveLab.tsx                  定理2・3の設定と画面の組み立て
+src/components/CollectiveOriginalCard.tsx         原典の方策式と数値化設定カード
+src/components/CollectiveConditionsPanel.tsx      結合係数・抽象化重み・閾値の操作パネル
+src/components/CollectiveGuaranteesPanel.tsx      仮定・保証と長時間極限の表示パネル
+src/components/CollectiveFormulaBar.tsx           合成評価の内訳バー
+src/components/CollectivePersonalPanel.tsx        個人状態と個人評価の表示パネル
+src/components/CollectiveAboutPanel.tsx           閾値集合と収束の解説・出典パネル
+src/components/collectivePresentation.ts          定理2・3の共通配色・フォーカス型・数値整形
 src/components/CollectiveTransport.tsx            定理2・3の再生操作
 src/components/CollectiveStateSpace2D.tsx         共有表象の平面図と初期位置の編集
 src/components/CollectiveTerrain3D.tsx            共有表象の3D地形と導入の変形
@@ -121,24 +144,20 @@ src/components/CollectiveTimeGraph.tsx            ポテンシャルの時間変
 src/components/CollectivePlaybackDialog.tsx       PCの再生ポップアップ
 src/components/CollectivePlaybackTerrain.tsx      ポップアップの3D地形
 src/components/CollectiveTerrainSurface.tsx       固定地形のSVG描画とメモ化
+src/components/CollectiveThresholdOverlay.tsx     地形上の閾値領域・境界の共通SVG描画
+src/components/CollectiveCameraControls.tsx       3D視点（回転・仰角）の共通操作
 src/components/CollectivePlaybackHeightChart.tsx  T3の高さ比較
 src/components/CollectiveAgentCostChart.tsx       T2の主体別費用の比較
-src/proof.ts                                      比較評価の証明ステップ
-src/experimentProof.ts                            実験テーマごとの証明と保証表示
-src/components/ExperimentControls.tsx             実験テーマ・条件の切り替え
-src/interaction.ts                                数式と図の共通ID
-src/components/StateSpace.tsx                     状態空間の描画と操作
-src/components/TimeGraph.tsx                      時間グラフと接線
-src/components/MathToken.tsx                      数式トークン
-src/components/ParameterControls.tsx              パラメータ操作
-src/App.tsx                                       再生・学習ステップの統合
+src/hooks/useMediaQuery.ts                        画面幅に応じたメディアクエリ監視フック
+src/utils/svg.ts                                  SVG座標変換・パス生成・キー操作ユーティリティ
+src/utils/format.ts                               数値表示の共通整形ユーティリティ
 ```
 
-定理1の型と描画は単一主体用のまま保持し、定理2・3のモデルと描画を分離しています。数式と図の選択・再生・シークは同じ操作体系で使えます。定理2・3の解析解は任意の時刻で再評価するため、逆シークによる積分誤差の累積はありません。
+`App.tsx` は定理1〜3の切り替えを担い、定理1の実験本体を `IndividualLab.tsx`、定理2・3を `CollectiveLab.tsx` に分離しています。定理1の型と描画は単一主体用のまま保持しつつ、状態空間を `StateSpace3D.tsx`／`StateSpace2D.tsx` と共通補助の `StateSpaceOverlays.tsx` に分け、再生時計を `useIndividualPlayback.ts` に切り出しています。数式と図の選択・再生・シークは定理1〜3で同じ操作体系で使えます。定理2・3の解析解は任意の時刻で再評価するため、逆シークによる積分誤差の累積はありません。
 
-通常画面とポップアップの地形格子・配色は `collectiveTerrainMesh.ts` に集約しています。40×40枚の面が共有する41×41個の頂点を一度ずつ評価・投影し、頂点の計算を6,400回から1,681回に削減しています。`CollectiveTerrainSurface.tsx` は描画結果をメモ化し、収束中の主体や軌跡の更新に伴う固定地形の描画処理を抑えます。これらは表示専用で、モデルの費用・力・解析解は変更しません。
+通常画面とポップアップの地形格子・配色は `collectiveTerrainMesh.ts` に集約しています。40×40枚の面が共有する41×41個の頂点を一度ずつ評価・投影し、頂点の計算を6,400回から1,681回に削減しています。`CollectiveTerrainSurface.tsx` は描画結果をメモ化し、収束中の主体や軌跡の更新に伴う固定地形の描画処理を抑えます。閾値オーバーレイ（`CollectiveThresholdOverlay.tsx`）と視点操作（`CollectiveCameraControls.tsx`）も通常画面とポップアップで共有しています。これらは表示専用で、モデルの費用・力・解析解は変更しません。
 
-導入と収束の別々の時計、アニメーションの停止、2D／3D表示と画面幅に応じた再生処理は `useCollectivePlayback.ts` にまとめています。モバイル2Dでは、表示されない導入アニメーションを待たずに再生を進めます。
+導入と収束の別々の時計、アニメーションの停止、2D／3D表示と画面幅（`useMediaQuery.ts`）に応じた再生処理は `useCollectivePlayback.ts` にまとめています。モバイル2Dでは、表示されない導入アニメーションを待たずに再生を進めます。SVGの座標変換・パス生成・キー操作と数値整形の共通処理は `src/utils/svg.ts` と `src/utils/format.ts` に集約しています。
 
 ## 共通のシリーズ表示
 

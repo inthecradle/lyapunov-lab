@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { lubOf, sampleCollective } from "../model/collective";
+import { lubOf, sampleCollectiveSeries } from "../model/collective";
 import type {
   CollectiveParameters,
   CollectiveSample,
@@ -10,6 +10,8 @@ import { componentValleys, sharedValley } from "../model/sharedValley";
 import { terrainThresholdMesh } from "../model/terrainThresholdMesh";
 import { collectiveTerrainMesh } from "../model/collectiveTerrainMesh";
 import CollectiveTerrainSurface from "./CollectiveTerrainSurface";
+import CollectiveThresholdOverlay from "./CollectiveThresholdOverlay";
+import CollectiveCameraControls from "./CollectiveCameraControls";
 import {
   COLLECTIVE_INTRO_DURATION,
   introTerrainHeight,
@@ -21,6 +23,12 @@ import {
   T2_HEIGHT_REFERENCE_COEFFICIENT,
 } from "../model/sharedTerrainProjection";
 import type { SharedTerrainCamera } from "../model/sharedTerrainProjection";
+import {
+  arrowKeyDelta,
+  clamp,
+  clientToSvgPoint,
+  pointsToPath,
+} from "../utils/svg";
 import "./collective-terrain-3d.css";
 
 type Props = {
@@ -43,11 +51,7 @@ const meanPoint = (points: Point[]): Point => ({
 });
 const FRAME_CENTER = { x: 0.5, y: 0.5 };
 const FRAME_RADIUS = 1;
-const clamp = (value: number) => Math.max(0, Math.min(1, value));
-const path = (points: Point[], close = false) =>
-  points
-    .map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(2)},${p.y.toFixed(2)}`)
-    .join(" ") + (close ? " Z" : "");
+type SharedView = ReturnType<typeof sharedTerrainProjection>;
 
 export default function CollectiveTerrain3D({
   parameters,
@@ -71,18 +75,29 @@ export default function CollectiveTerrain3D({
     start: Point;
     origin: Point;
     camera: SharedTerrainCamera;
+    view: SharedView;
     selected: number;
   } | null>(null);
   const isAbstraction = parameters.theorem === 3;
   const introActive = isAbstraction && introProgress < 1;
-  const globalValley = sharedValley(parameters);
-  const activeValley = componentValleys(parameters).find(
-    (group) => group.members.length > 1,
+  const globalValley = useMemo(() => sharedValley(parameters), [parameters]);
+  const activeValley = useMemo(
+    () =>
+      componentValleys(parameters).find((group) => group.members.length > 1),
+    [parameters],
   );
-  const valley = activeValley ?? { ...globalValley, members: [] as number[] };
-  const isIsolated = (index: number) =>
-    !isAbstraction && !valley.members.includes(index);
-  const center = isAbstraction ? lubOf(parameters.worlds) : valley.center;
+  const valley = useMemo(
+    () => activeValley ?? { ...globalValley, members: [] as number[] },
+    [activeValley, globalValley],
+  );
+  const isIsolated = useCallback(
+    (index: number) => !isAbstraction && !valley.members.includes(index),
+    [isAbstraction, valley.members],
+  );
+  const center = useMemo(
+    () => (isAbstraction ? lubOf(parameters.worlds) : valley.center),
+    [isAbstraction, parameters.worlds, valley.center],
+  );
   const flat = !isAbstraction && !activeValley;
   const coefficient = isAbstraction ? 0.5 : valley.coefficient;
   const camera: SharedTerrainCamera =
@@ -112,10 +127,13 @@ export default function CollectiveTerrain3D({
       camera.heightReferenceCoefficient,
     ],
   );
-  const valueAt = (q: Point) =>
-    isAbstraction
-      ? ((q.x - center.x) ** 2 + (q.y - center.y) ** 2) / 2
-      : valley.value(q);
+  const valueAt = useCallback(
+    (q: Point) =>
+      isAbstraction
+        ? ((q.x - center.x) ** 2 + (q.y - center.y) ** 2) / 2
+        : valley.value(q),
+    [isAbstraction, center, valley],
+  );
   const introValleys = useMemo(
     () =>
       morphValleys(
@@ -129,7 +147,16 @@ export default function CollectiveTerrain3D({
             },
         introProgress,
       ),
-    [parameters, introProgress, view],
+    [
+      parameters.initial,
+      flat,
+      center,
+      view.maxV,
+      coefficient,
+      isAbstraction,
+      valley.members,
+      introProgress,
+    ],
   );
   const displayedHeight = (q: Point) =>
     introActive
@@ -164,12 +191,25 @@ export default function CollectiveTerrain3D({
           ? { progress: introProgress, valleys: introValleys }
           : undefined,
       }),
-    [parameters, view, introActive, introProgress, introValleys],
+    [
+      camera.center.x,
+      camera.center.y,
+      camera.radius,
+      view,
+      valueAt,
+      flat,
+      introActive,
+      introProgress,
+      introValleys,
+    ],
   );
   const historySamples = useMemo(
     () =>
-      Array.from({ length: current.time === 0 ? 1 : 61 }, (_, i) =>
-        sampleCollective((current.time * i) / 60, parameters),
+      sampleCollectiveSeries(
+        current.time === 0
+          ? [0]
+          : Array.from({ length: 61 }, (_, i) => (current.time * i) / 60),
+        parameters,
       ),
     [parameters, current.time],
   );
@@ -183,15 +223,22 @@ export default function CollectiveTerrain3D({
             : view.point(q, valueAt(q));
         }),
       ),
-    [parameters, historySamples, view],
+    [parameters.initial, historySamples, isIsolated, view, valueAt],
   );
   const centroid = meanPoint(current.positions);
   const centroidScreen = view.reference(centroid);
   const centroidStart = view.reference(meanPoint(parameters.initial));
-  const centroidHistory = historySamples.map((sample) =>
-    view.reference(meanPoint(sample.positions)),
+  const centroidHistory = useMemo(
+    () =>
+      historySamples.map((sample) =>
+        view.reference(meanPoint(sample.positions)),
+      ),
+    [historySamples, view],
   );
-  const threshold = terrainThreshold(parameters, selected);
+  const threshold = useMemo(
+    () => terrainThreshold(parameters, selected),
+    [parameters, selected],
+  );
   const thresholdLabel = isAbstraction ? "θ_A" : "θ";
   const thresholdMesh = useMemo(() => {
     const project = (point: Point) =>
@@ -199,18 +246,13 @@ export default function CollectiveTerrain3D({
         ? view.reference(point)
         : view.point(point, valueAt(point));
     return terrainThresholdMesh(threshold, project);
-  }, [parameters, selected, view]);
-  const svgPosition = (event: PointerEvent<SVGElement>): Point | null => {
-    const svg = svgRef.current,
-      matrix = svg?.getScreenCTM();
-    if (!svg || !matrix) return null;
-    const point = svg.createSVGPoint();
-    point.x = event.clientX;
-    point.y = event.clientY;
-    return point.matrixTransform(matrix.inverse());
-  };
+  }, [threshold, isIsolated, selected, view, valueAt]);
   const beginDrag = (index: number, event: PointerEvent<SVGCircleElement>) => {
-    const start = svgPosition(event);
+    const start = clientToSvgPoint(
+      svgRef.current,
+      event.clientX,
+      event.clientY,
+    );
     if (!start) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -220,6 +262,7 @@ export default function CollectiveTerrain3D({
       start,
       origin: { ...origin },
       camera: { ...camera, center: { ...camera.center } },
+      view,
       selected: index,
     };
     setDragging(true);
@@ -229,15 +272,15 @@ export default function CollectiveTerrain3D({
   };
   const moveDrag = (event: PointerEvent<SVGCircleElement>) => {
     const active = drag.current,
-      cursor = svgPosition(event);
+      cursor = clientToSvgPoint(svgRef.current, event.clientX, event.clientY);
     if (!active || active.pointer !== event.pointerId || !cursor) return;
-    const delta = sharedTerrainProjection(active.camera).delta({
+    const delta = active.view.delta({
       x: cursor.x - active.start.x,
       y: cursor.y - active.start.y,
     });
     onMove(active.selected, {
-      x: clamp(active.origin.x + delta.x),
-      y: clamp(active.origin.y + delta.y),
+      x: clamp(active.origin.x + delta.x, 0, 1),
+      y: clamp(active.origin.y + delta.y, 0, 1),
     });
   };
   const endDrag = () => {
@@ -248,20 +291,16 @@ export default function CollectiveTerrain3D({
     index: number,
     event: KeyboardEvent<SVGCircleElement>,
   ) => {
-    const step = event.shiftKey ? 0.1 : 0.02;
-    const moves: Record<string, Point> = {
-      ArrowLeft: { x: -step, y: 0 },
-      ArrowRight: { x: step, y: 0 },
-      ArrowUp: { x: 0, y: step },
-      ArrowDown: { x: 0, y: -step },
-    };
-    const delta = moves[event.key];
+    const delta = arrowKeyDelta(event.key, event.shiftKey ? 0.1 : 0.02);
     if (!delta) return;
     event.preventDefault();
     onSelect(index);
     onEditStart();
     const point = current.positions[index];
-    onMove(index, { x: clamp(point.x + delta.x), y: clamp(point.y + delta.y) });
+    onMove(index, {
+      x: clamp(point.x + delta.x, 0, 1),
+      y: clamp(point.y + delta.y, 0, 1),
+    });
   };
   const centerScreen = view.point(center, 0);
   const centerReference = view.reference(center);
@@ -316,7 +355,7 @@ export default function CollectiveTerrain3D({
         )}
         <path
           data-testid="collective-terrain-frame"
-          d={path(
+          d={pointsToPath(
             corners.map((q) => view.reference(q)),
             true,
           )}
@@ -332,45 +371,18 @@ export default function CollectiveTerrain3D({
           flat={flat}
         />
         {!introActive && thresholdMesh && (
-          <g
-            data-testid="collective-terrain-threshold-area"
-            data-kind={threshold.kind}
-            pointerEvents="none"
-          >
-            <g fill="#65e6a4" fillOpacity=".22">
-              {thresholdMesh.patches.map((patch) => (
-                <path key={patch.key} d={patch.d} />
-              ))}
-            </g>
-            <g
-              data-testid="collective-terrain-threshold-boundary"
-              data-center-x={threshold.center?.x}
-              data-center-y={threshold.center?.y}
-              data-radius={threshold.radius ?? undefined}
-              data-min-x={thresholdMesh.minX}
-              data-max-x={thresholdMesh.maxX}
-              data-min-y={thresholdMesh.minY}
-              data-max-y={thresholdMesh.maxY}
-              fill="none"
-              stroke="#83ffb8"
-              strokeWidth="1.6"
-            >
-              {thresholdMesh.point ? (
-                <circle
-                  cx={thresholdMesh.point.x}
-                  cy={thresholdMesh.point.y}
-                  r="3"
-                />
-              ) : (
-                <path d={thresholdMesh.boundary} />
-              )}
-            </g>
-          </g>
+          <CollectiveThresholdOverlay
+            areaTestId="collective-terrain-threshold-area"
+            boundaryTestId="collective-terrain-threshold-boundary"
+            threshold={threshold}
+            mesh={thresholdMesh}
+            includeBounds
+          />
         )}
         <g className="cl-terrain-axes" opacity="0.65">
           <path
             data-testid="collective-terrain-coordinate-frame"
-            d={path(
+            d={pointsToPath(
               [origin, xAxis, view.reference({ x: 1, y: 1 }), yAxis],
               true,
             )}
@@ -479,7 +491,7 @@ export default function CollectiveTerrain3D({
             <g key={index}>
               <path
                 data-testid={`collective-terrain-history-${index}`}
-                d={path(points)}
+                d={pointsToPath(points)}
                 fill="none"
                 stroke={COLORS[index]}
                 strokeWidth="1.8"
@@ -521,7 +533,7 @@ export default function CollectiveTerrain3D({
                 pointerEvents="none"
               >
                 <path
-                  d={path(ring, true)}
+                  d={pointsToPath(ring, true)}
                   fill="none"
                   stroke="#83ffb8"
                   strokeWidth="1.3"
@@ -610,7 +622,7 @@ export default function CollectiveTerrain3D({
         >
           <path
             data-testid="collective-terrain-centroid-history"
-            d={path(centroidHistory)}
+            d={pointsToPath(centroidHistory)}
             fill="none"
             stroke="#ffe08a"
             strokeWidth="2.5"
@@ -693,15 +705,7 @@ export default function CollectiveTerrain3D({
               {COLLECTIVE_INTRO_DURATION}秒
             </span>
           </div>
-          <p>
-            {flat
-              ? "結合なし：個人の谷から、互いに引き合わない配置へ。"
-              : !isAbstraction && !globalValley.connected
-                ? "結合した2人の谷だけを共有。孤立した主体は別に残ります。"
-                : isAbstraction
-                  ? "3つの個人の谷から、LUBを底に持つ共通の谷へ。"
-                  : "3つの個人の谷から、共有状態を底に持つ共通の谷へ。"}
-          </p>
+          <p>3つの個人の谷から、LUBを底に持つ共通の谷へ。</p>
           <label className="cl-morph-slider">
             <span>変形の進み具合</span>
             <output>{Math.round(introProgress * 100)}%</output>
@@ -754,34 +758,15 @@ export default function CollectiveTerrain3D({
           重心と軌跡は基準面に投影。谷底から上への点線は、同じ座標を示します。
         </p>
       </div>
-      <div className="cl-terrain-camera">
-        <label>
-          回転
-          <input
-            aria-label="共有3D視点の回転"
-            type="range"
-            min="-80"
-            max="80"
-            step="1"
-            value={yaw}
-            onChange={(event) => setYaw(Number(event.target.value))}
-          />
-          <output>{yaw}°</output>
-        </label>
-        <label>
-          仰角
-          <input
-            aria-label="共有3D視点の仰角"
-            type="range"
-            min="22"
-            max="65"
-            step="1"
-            value={elevation}
-            onChange={(event) => setElevation(Number(event.target.value))}
-          />
-          <output>{elevation}°</output>
-        </label>
-      </div>
+      <CollectiveCameraControls
+        className="cl-terrain-camera"
+        yaw={yaw}
+        elevation={elevation}
+        yawLabel="共有3D視点の回転"
+        elevationLabel="共有3D視点の仰角"
+        onYawChange={setYaw}
+        onElevationChange={setElevation}
+      />
       <div className="cl-terrain-threshold-legend" hidden={introActive}>
         <p>
           <span aria-hidden="true" />

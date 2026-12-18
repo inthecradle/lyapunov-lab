@@ -7,6 +7,7 @@ import type { Study } from "./ExperimentControls";
 type IndividualProofPanelProps = {
   params: Parameters;
   study: Study;
+  validity?: ReturnType<typeof guarantees>;
   proofSteps: readonly ProofStep[];
   step: number;
   initialOutside: boolean;
@@ -18,6 +19,7 @@ type IndividualProofPanelProps = {
 export default function IndividualProofPanel({
   params,
   study,
+  validity: providedValidity,
   proofSteps,
   step,
   initialOutside,
@@ -25,7 +27,7 @@ export default function IndividualProofPanel({
   emphasizeProof,
   onStepSelect,
 }: IndividualProofPanelProps) {
-  const validity = guarantees(params);
+  const validity = providedValidity ?? guarantees(params);
   const effectiveStep = proofSteps[step];
   const proofDone = step === proofSteps.length - 1;
 

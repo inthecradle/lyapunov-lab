@@ -1,15 +1,12 @@
 import type { Point } from "./collective";
 import { introTerrainHeight, type IntroValley } from "./collectiveIntro";
 import type { sharedTerrainProjection } from "./sharedTerrainProjection";
+import { pointsToPath } from "../utils/svg";
 
 type Projection = ReturnType<typeof sharedTerrainProjection>;
 type Intro = { progress: number; valleys: IntroValley[] };
 
 const STEPS = 40;
-const polygon = (points: Point[]) =>
-  points
-    .map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(2)},${p.y.toFixed(2)}`)
-    .join(" ") + " Z";
 
 /** One display-only mesh for both collective views; never used by the dynamics. */
 export function collectiveTerrainMesh({
@@ -86,7 +83,7 @@ export function collectiveTerrainMesh({
       const lightness = 12 + 14 * well;
       patches.push({
         key: `${row}-${column}`,
-        d: polygon(points),
+        d: pointsToPath(points, true),
         depth: points.reduce((sum, p) => sum + p.depth, 0) / 4,
         fill: `hsl(${hue + floorStrength * (150 - hue)} ${saturation + floorStrength * (35 - saturation)}% ${lightness + floorStrength * (27 - lightness)}%)`,
       });

@@ -1,3 +1,5 @@
+import { formatFixed4 } from "../utils/format";
+
 export type CollectiveSeries =
   "individual" | "social" | "abstraction" | "total";
 export type CollectiveFocus =
@@ -7,5 +9,4 @@ export type CollectiveFocus =
 export const COLLECTIVE_COLORS = ["#65e6d0", "#8da7ff", "#ffcc80"];
 
 /** Avoid showing negative zero in four-decimal cost readouts. */
-export const formatCollectiveValue = (value: number) =>
-  (Math.abs(value) < 0.00005 ? 0 : value).toFixed(4);
+export const formatCollectiveValue = formatFixed4;

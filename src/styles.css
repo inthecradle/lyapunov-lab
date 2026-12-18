@@ -84,50 +84,6 @@ button:hover:not(:disabled) {
   margin: auto;
   padding: 0 56px;
 }
-.site-header {
-  height: 88px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid var(--line);
-}
-.wordmark {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  font-size: 18px;
-  letter-spacing: 2.6px;
-  font-weight: 650;
-}
-.wordmark svg {
-  width: 35px;
-  fill: none;
-  stroke: var(--mint);
-  stroke-width: 1.3;
-}
-.wordmark svg circle {
-  fill: var(--mint);
-  stroke: var(--bg);
-}
-.wordmark b {
-  font-weight: 400;
-  color: var(--mint);
-}
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 34px;
-  font-size: 12px;
-}
-.edition {
-  font-size: 9px;
-  letter-spacing: 1.6px;
-  color: var(--muted);
-}
-.header-right a span {
-  color: var(--mint);
-  margin-left: 8px;
-}
 .intro {
   display: flex;
   justify-content: space-between;
@@ -310,6 +266,29 @@ h1 span {
 }
 .state-tools > summary {
   display: none;
+}
+.state-camera-controls {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 4px 24px 0;
+  color: #a4b4c2;
+  font-size: 11px;
+}
+.state-camera-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 180px;
+}
+.state-camera-controls span {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.state-camera-controls input {
+  min-width: 0;
+  width: 100%;
+  accent-color: #65e6d0;
 }
 .state-legend {
   display: flex;
@@ -1006,31 +985,6 @@ details[open] > summary > span {
   color: var(--mint);
   background: #132923;
 }
-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 26px 0;
-  border-top: 1px solid var(--line);
-  font-size: 9px;
-  color: #8192a3;
-}
-footer > span:first-child {
-  font-family: ui-monospace, monospace;
-  letter-spacing: 0.8px;
-}
-footer i {
-  font-style: normal;
-  margin: 0 12px;
-  color: #385160;
-}
-footer a {
-  color: inherit;
-  text-underline-offset: 3px;
-}
-footer a:hover {
-  color: var(--mint);
-}
 .lit-text {
   color: var(--mint) !important;
 }
@@ -1150,23 +1104,6 @@ footer a:hover {
 @media (max-width: 760px) {
   .app-shell {
     padding: 0 18px;
-  }
-  .site-header {
-    height: 72px;
-  }
-  .wordmark {
-    font-size: 14px;
-    letter-spacing: 1.8px;
-    gap: 8px;
-  }
-  .wordmark svg {
-    width: 28px;
-  }
-  .edition {
-    display: none;
-  }
-  .header-right {
-    font-size: 10px;
   }
   .intro {
     padding: 32px 0 29px;
@@ -1434,11 +1371,6 @@ footer a:hover {
   }
   .roadmap .eyebrow {
     font-size: 8px;
-  }
-  footer {
-    font-size: 8px;
-    flex-wrap: wrap;
-    gap: 12px;
   }
   .about-content {
     font-size: 11px;

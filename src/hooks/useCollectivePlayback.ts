@@ -7,6 +7,7 @@ import {
 } from "react";
 import { COLLECTIVE_DURATION } from "../model/collective";
 import { COLLECTIVE_INTRO_DURATION } from "../model/collectiveIntro";
+import { useMediaQuery } from "./useMediaQuery";
 
 const PLAYBACK_RATE = 0.1;
 
@@ -29,20 +30,11 @@ export function useCollectivePlayback(
     },
     [theorem],
   );
-  const [compactLayout, setCompactLayout] = useState(
-    () => window.matchMedia("(max-width: 760px)").matches,
-  );
+  const compactLayout = useMediaQuery("(max-width: 760px)");
   useEffect(() => {
-    const media = window.matchMedia("(max-width: 760px)");
-    const update = () => {
-      setCompactLayout(media.matches);
-      // Move playback back to the page without interrupting its clock.
-      if (media.matches) setPlaybackOpen(false);
-    };
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+    // Move playback back to the page without interrupting its clock.
+    if (compactLayout) setPlaybackOpen(false);
+  }, [compactLayout]);
   useEffect(() => {
     // A popup can transfer to an inline 2D view midway through its intro.
     // Finish only the hidden illustration; preserve playback and model time.

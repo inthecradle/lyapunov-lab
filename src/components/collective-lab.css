@@ -349,32 +349,6 @@
     11px ui-monospace,
     monospace;
 }
-.cl-edge-switches {
-  margin: 0 24px 24px;
-  display: flex;
-  gap: 7px;
-}
-.cl-edge-switches button {
-  border: 1px solid #2b3e4a;
-  border-radius: 4px;
-  flex: 1;
-  padding: 9px 6px;
-  font-size: 10px;
-  text-align: left;
-}
-.cl-edge-switches button > span {
-  display: block;
-  margin-top: 6px;
-  color: #6c8597;
-  font-size: 9px;
-}
-.cl-edge-switches button[aria-pressed="true"] {
-  background: #65e6d00a;
-  border-color: #456c6a;
-}
-.cl-edge-switches button[aria-pressed="true"] > span {
-  color: var(--mint);
-}
 .cl-guarantee-rows {
   padding: 4px 24px 10px;
 }

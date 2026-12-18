@@ -1,7 +1,7 @@
 import { COLLECTIVE_COLORS as COLORS } from "./collectivePresentation";
 import { useMemo } from "react";
 import {
-  sampleCollective,
+  sampleCollectiveSeries,
   type CollectiveParameters,
   type CollectiveSample,
   type Point,
@@ -16,11 +16,8 @@ import { terrainThresholdMesh } from "../model/terrainThresholdMesh";
 import { introTerrainHeight, morphValleys } from "../model/collectiveIntro";
 import { collectiveTerrainMesh } from "../model/collectiveTerrainMesh";
 import CollectiveTerrainSurface from "./CollectiveTerrainSurface";
-
-const path = (points: Point[], close = false) =>
-  points
-    .map((q, i) => `${i ? "L" : "M"}${q.x.toFixed(2)},${q.y.toFixed(2)}`)
-    .join(" ") + (close ? " Z" : "");
+import CollectiveThresholdOverlay from "./CollectiveThresholdOverlay";
+import { pointsToPath } from "../utils/svg";
 
 export default function CollectivePlaybackTerrain({
   parameters,
@@ -95,11 +92,12 @@ export default function CollectivePlaybackTerrain({
   );
   const history = useMemo(
     () =>
-      Array.from(
-        { length: current.time === 0 ? 1 : 61 },
-        (_, i) =>
-          sampleCollective((current.time * i) / 60, parameters).positions,
-      ),
+      sampleCollectiveSeries(
+        current.time === 0
+          ? [0]
+          : Array.from({ length: 61 }, (_, i) => (current.time * i) / 60),
+        parameters,
+      ).map((sample) => sample.positions),
     [current.time, parameters],
   );
   const axisPoint = { x: -0.5, y: -0.5 };
@@ -154,7 +152,7 @@ export default function CollectivePlaybackTerrain({
         </text>
       )}
       <path
-        d={path(
+        d={pointsToPath(
           [
             { x: -0.5, y: -0.5 },
             { x: 1.5, y: -0.5 },
@@ -175,42 +173,18 @@ export default function CollectivePlaybackTerrain({
         flat={!terrain.hasValley}
       />
       {!introActive && thresholdMesh && (
-        <g
-          data-testid="convergence-threshold-area"
-          data-kind={threshold.kind}
-          pointerEvents="none"
-        >
-          <g fill="#65e6a4" fillOpacity=".22">
-            {thresholdMesh.patches.map((patch) => (
-              <path key={patch.key} d={patch.d} />
-            ))}
-          </g>
-          <g
-            data-testid="convergence-threshold-boundary"
-            data-radius={threshold.radius ?? undefined}
-            data-center-x={threshold.center?.x}
-            data-center-y={threshold.center?.y}
-            fill="none"
-            stroke="#83ffb8"
-            strokeWidth="1.6"
-          >
-            {thresholdMesh.point ? (
-              <circle
-                cx={thresholdMesh.point.x}
-                cy={thresholdMesh.point.y}
-                r="3"
-              />
-            ) : (
-              <path d={thresholdMesh.boundary} />
-            )}
-          </g>
-        </g>
+        <CollectiveThresholdOverlay
+          areaTestId="convergence-threshold-area"
+          boundaryTestId="convergence-threshold-boundary"
+          threshold={threshold}
+          mesh={thresholdMesh}
+        />
       )}
       <g
         data-testid="convergence-axis"
         visibility={!introActive && terrain.hasValley ? undefined : "hidden"}
       >
-        <path d={path([baseline, top])} stroke="#bdcbd5" fill="none" />
+        <path d={pointsToPath([baseline, top])} stroke="#bdcbd5" fill="none" />
         {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
           const value = displayMax * (1 - Math.cbrt(1 - fraction));
           const q = view.point(axisPoint, value);
@@ -272,7 +246,7 @@ export default function CollectivePlaybackTerrain({
         return (
           <g key={index}>
             <path
-              d={path([start, view.point(initial, 0)])}
+              d={pointsToPath([start, view.point(initial, 0)])}
               visibility={
                 introActive || terrain.isolated(index) ? "hidden" : undefined
               }
@@ -282,7 +256,7 @@ export default function CollectivePlaybackTerrain({
               fill="none"
             />
             <path
-              d={path(
+              d={pointsToPath(
                 history.map((positions) => agentPoint(index, positions[index])),
               )}
               stroke={COLORS[index]}

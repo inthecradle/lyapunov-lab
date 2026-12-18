@@ -111,11 +111,34 @@ The app uses `base: './'` and navigation within a single page, so asset paths do
 ## Source layout
 
 ```text
-src/model/lyapunov.ts                             Mathematical models and analytical solutions
+src/App.tsx                                       Theorem 1–3 navigation and top-level shell
+src/model/lyapunov.ts                             Theorem 1 mathematical models and analytical solutions
+src/proof.ts                                      Proof steps for comparison estimates
+src/experimentProof.ts                            Proofs and guarantee indicators by experiment
+src/interaction.ts                                Shared identifiers for equations and diagrams
+src/hooks/useIndividualPlayback.ts                Theorem 1 playback clock and seeking
+src/components/IndividualLab.tsx                  Theorem 1 lab state, playback, and learning-step coordination
+src/components/IndividualFormulaStrip.tsx         Theorem 1 interactive formula strip
+src/components/IndividualProofPanel.tsx           Theorem 1 step-by-step proof panel
+src/components/ExperimentControls.tsx             Experiment and condition selection
+src/components/StateSpace.tsx                     Theorem 1 state-space view switcher (3D/2D)
+src/components/StateSpace3D.tsx                   Theorem 1 3D terrain rendering and interaction
+src/components/StateSpace2D.tsx                   Theorem 1 2D contours and vector-field rendering
+src/components/StateSpaceOverlays.tsx             Shared Theorem 1 state-space overlays and keyboard helpers
+src/components/TimeGraph.tsx                      Time graphs and tangents
+src/components/MathToken.tsx                      Interactive mathematical symbols
+src/components/ParameterControls.tsx              Parameter controls
 src/model/collective.ts                           Theorem 2 and 3 models and arbitrary-time solutions
 src/model/collectiveTerrainMesh.ts                Shared terrain grid and colors for both views
-src/components/CollectiveLab.tsx                  Theorem 2 and 3 settings and view composition
 src/hooks/useCollectivePlayback.ts                Intro/model clocks, playback, seeking, and view transitions
+src/components/CollectiveLab.tsx                  Theorem 2 and 3 settings and view composition
+src/components/CollectiveOriginalCard.tsx         Original policy formulation and numerical settings card
+src/components/CollectiveConditionsPanel.tsx      Coupling, abstraction-weight, and threshold controls
+src/components/CollectiveGuaranteesPanel.tsx      Assumptions, guarantees, and long-time limit panel
+src/components/CollectiveFormulaBar.tsx           Interactive composite-cost breakdown bar
+src/components/CollectivePersonalPanel.tsx        Personal-state and individual-cost panel
+src/components/CollectiveAboutPanel.tsx           Threshold, convergence, and source notes panel
+src/components/collectivePresentation.ts          Shared Theorem 2 and 3 colors, focus types, and formatting
 src/components/CollectiveTransport.tsx            Theorem 2 and 3 playback controls
 src/components/CollectiveStateSpace2D.tsx         Shared representations and initial-position editing
 src/components/CollectiveTerrain3D.tsx            Main 3D terrain and introductory morph
@@ -123,24 +146,20 @@ src/components/CollectiveTimeGraph.tsx            Potential histories and their 
 src/components/CollectivePlaybackDialog.tsx       Desktop playback popup
 src/components/CollectivePlaybackTerrain.tsx      Popup 3D terrain
 src/components/CollectiveTerrainSurface.tsx       Memoized SVG surface rendering
+src/components/CollectiveThresholdOverlay.tsx     Shared SVG threshold-area and boundary overlay
+src/components/CollectiveCameraControls.tsx       Shared 3D camera controls (yaw and elevation)
 src/components/CollectivePlaybackHeightChart.tsx  Theorem 3 height comparison
 src/components/CollectiveAgentCostChart.tsx       Theorem 2 per-agent cost comparison
-src/proof.ts                                      Proof steps for comparison estimates
-src/experimentProof.ts                            Proofs and guarantee indicators by experiment
-src/components/ExperimentControls.tsx             Experiment and condition selection
-src/interaction.ts                                Shared identifiers for equations and diagrams
-src/components/StateSpace.tsx                     State-space rendering and interaction
-src/components/TimeGraph.tsx                      Time graphs and tangents
-src/components/MathToken.tsx                      Interactive mathematical symbols
-src/components/ParameterControls.tsx              Parameter controls
-src/App.tsx                                       Playback and learning-step coordination
+src/hooks/useMediaQuery.ts                        Shared CSS media-query subscription hook
+src/utils/svg.ts                                  Shared SVG coordinate, path, and keyboard utilities
+src/utils/format.ts                               Shared numeric readout formatting utility
 ```
 
-Theorem 1 retains its single-agent types and rendering. Theorems 2 and 3 use a separate model and view with the same selection, playback, and seeking interaction pattern. Their analytical solutions are evaluated at arbitrary times, avoiding accumulated integration errors when seeking backward.
+`App.tsx` handles switching between Theorems 1, 2, and 3, delegating Theorem 1 to `IndividualLab.tsx` and Theorems 2 and 3 to `CollectiveLab.tsx`. Theorem 1 retains its single-agent types and rendering, with the state space split into `StateSpace3D.tsx`, `StateSpace2D.tsx`, and shared helpers in `StateSpaceOverlays.tsx`, and its playback clock extracted into `useIndividualPlayback.ts`. Theorems 2 and 3 use a separate model and view with the same selection, playback, and seeking interaction pattern. Their analytical solutions are evaluated at arbitrary times, avoiding accumulated integration errors when seeking backward.
 
-`collectiveTerrainMesh.ts` centralizes grid generation and colors for the main view and popup. Each of the 41×41 vertices shared by the 40×40 patches is evaluated and projected once, reducing vertex evaluations from 6,400 to 1,681. `CollectiveTerrainSurface.tsx` memoizes the rendered surface so agent and trajectory updates during convergence do not repeat rendering work for the fixed grid. These are display-only changes; model costs, forces, and analytical solutions are unchanged.
+`collectiveTerrainMesh.ts` centralizes grid generation and colors for the main view and popup. Each of the 41×41 vertices shared by the 40×40 patches is evaluated and projected once, reducing vertex evaluations from 6,400 to 1,681. `CollectiveTerrainSurface.tsx` memoizes the rendered surface so agent and trajectory updates during convergence do not repeat rendering work for the fixed grid. The threshold overlay (`CollectiveThresholdOverlay.tsx`) and camera controls (`CollectiveCameraControls.tsx`) are also shared between the main 3D view and the playback popup. These are display-only changes; model costs, forces, and analytical solutions are unchanged.
 
-`useCollectivePlayback.ts` owns the separate introduction and convergence clocks, animation cancellation, and playback behavior across 2D/3D views and viewport sizes. Compact 2D playback proceeds without waiting for an invisible introduction.
+`useCollectivePlayback.ts` owns the separate introduction and convergence clocks, animation cancellation, and playback behavior across 2D/3D views and viewport sizes (via `useMediaQuery.ts`). Compact 2D playback proceeds without waiting for an invisible introduction. Shared SVG coordinate, path, and keyboard helpers and numeric formatting live in `src/utils/svg.ts` and `src/utils/format.ts`.
 
 ## Shared series design
 

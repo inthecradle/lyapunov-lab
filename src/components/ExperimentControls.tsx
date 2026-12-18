@@ -7,7 +7,9 @@ import {
   potentialDerivative,
   sampleAt,
   type Parameters,
+  type Sample,
 } from "../model/lyapunov";
+import { formatFixed4 } from "../utils/format";
 import { MathText } from "./MathToken";
 
 export type Study = "comparison" | "break" | "invariance" | "lasalle";
@@ -70,10 +72,6 @@ const COPY: Record<Study, { title: string; text: string }> = {
   },
 };
 
-function format(value: number): string {
-  return (Math.abs(value) < 0.00005 ? 0 : value).toFixed(4);
-}
-
 function Guarantee({
   label,
   valid,
@@ -97,6 +95,8 @@ export default function ExperimentControls({
   study,
   params,
   time,
+  current: providedCurrent,
+  validity: providedValidity,
   onStudyChange,
   onChange,
   onSelect,
@@ -104,13 +104,15 @@ export default function ExperimentControls({
   study: Study;
   params: Parameters;
   time: number;
+  current?: Sample;
+  validity?: ReturnType<typeof guarantees>;
   onStudyChange: (study: Study) => void;
   onChange: (params: Parameters) => void;
   onSelect: (id: MathId) => void;
 }) {
   const mode = dynamicsOf(params);
-  const result = guarantees(params);
-  const current = sampleAt(time, params);
+  const result = providedValidity ?? guarantees(params);
+  const current = providedCurrent ?? sampleAt(time, params);
   const margin = -params.alpha * current.residual - current.derivative;
   const initialValue = potential(params.initial, params);
   const boundary =
@@ -344,7 +346,7 @@ export default function ExperimentControls({
       <div className="scenario-metrics" aria-label="現在の数値">
         <button type="button" onClick={() => onSelect("derivative")}>
           <MathText tex="\\dot V(x(t))" />
-          <output>{format(current.derivative)}</output>
+          <output>{formatFixed4(current.derivative)}</output>
         </button>
         {study !== "lasalle" && (
           <>
@@ -352,7 +354,7 @@ export default function ExperimentControls({
               <span>外側の減少条件の余裕</span>
               <output>
                 {current.residual > 1e-8
-                  ? format(margin)
+                  ? formatFixed4(margin)
                   : "内側・境界は対象外"}
               </output>
             </button>
@@ -361,7 +363,7 @@ export default function ExperimentControls({
                 <span>
                   初期方向の境界での <MathText tex="\\dot V" />
                 </span>
-                <output>{format(boundaryDerivative)}</output>
+                <output>{formatFixed4(boundaryDerivative)}</output>
               </button>
             )}
           </>

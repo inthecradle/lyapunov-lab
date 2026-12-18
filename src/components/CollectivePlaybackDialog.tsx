@@ -12,6 +12,7 @@ import {
   collectivePlaybackTerrain,
 } from "../model/collectivePlayback";
 import CollectiveAgentCostChart from "./CollectiveAgentCostChart";
+import CollectiveCameraControls from "./CollectiveCameraControls";
 import CollectivePlaybackTerrain from "./CollectivePlaybackTerrain";
 import CollectivePlaybackHeightChart from "./CollectivePlaybackHeightChart";
 import { terrainThreshold } from "../model/terrainThreshold";
@@ -39,12 +40,13 @@ export default function CollectivePlaybackDialog({
   const [yaw, setYaw] = useState(-28);
   const [elevation, setElevation] = useState(28);
   useEffect(() => {
-    const node = dialog.current!;
+    const node = dialog.current;
+    if (!node) return;
     const overflow = document.body.style.overflow;
-    node.showModal();
+    if (!node.open) node.showModal();
     document.body.style.overflow = "hidden";
     return () => {
-      node.close();
+      if (node.open) node.close();
       document.body.style.overflow = overflow;
       // The page transport remounts when the modal closes.
       document
@@ -168,38 +170,16 @@ export default function CollectivePlaybackDialog({
           )}
         </div>
       )}
-      <div
+      <CollectiveCameraControls
         className="cl-playback-camera"
-        role="group"
-        aria-label="収束3Dの視点操作"
-      >
-        <label>
-          回転{" "}
-          <input
-            type="range"
-            min="-80"
-            max="80"
-            step="1"
-            value={yaw}
-            aria-label="収束3D視点の回転"
-            onChange={(event) => setYaw(Number(event.target.value))}
-          />
-          <output>{yaw}°</output>
-        </label>
-        <label>
-          仰角{" "}
-          <input
-            type="range"
-            min="22"
-            max="65"
-            step="1"
-            value={elevation}
-            aria-label="収束3D視点の仰角"
-            onChange={(event) => setElevation(Number(event.target.value))}
-          />
-          <output>{elevation}°</output>
-        </label>
-      </div>
+        groupLabel="収束3Dの視点操作"
+        yaw={yaw}
+        elevation={elevation}
+        yawLabel="収束3D視点の回転"
+        elevationLabel="収束3D視点の仰角"
+        onYawChange={setYaw}
+        onElevationChange={setElevation}
+      />
       <div className="cl-playback-threshold" hidden={introActive}>
         <p>
           <span aria-hidden="true" /> 緑：{terrain.label} ≤ {thresholdName} ={" "}

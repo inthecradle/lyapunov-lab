@@ -119,12 +119,15 @@ export function viewportPotential(params: Parameters): number {
   );
 }
 
-/** Timing of the initialized hybrid trajectory: entry into TCZ, then drift. */
-export function driftTiming(params: Parameters): {
+function assertTime(time: number): void {
+  if (!Number.isFinite(time) || time < 0)
+    throw new RangeError("Time must be finite and nonnegative.");
+}
+
+function driftTimingUnchecked(params: Parameters): {
   entryTime: number;
   driftTime: number;
 } {
-  assertParameters(params);
   const value = potential(params.initial, params);
   const beta = params.alpha * (1 + params.extraDecay);
   return {
@@ -134,6 +137,15 @@ export function driftTiming(params: Parameters): {
         ? Math.log(value / (0.36 * params.theta)) / beta
         : 0,
   };
+}
+
+/** Timing of the initialized hybrid trajectory: entry into TCZ, then drift. */
+export function driftTiming(params: Parameters): {
+  entryTime: number;
+  driftTime: number;
+} {
+  assertParameters(params);
+  return driftTimingUnchecked(params);
 }
 
 /** Position and velocity in a trajectory with remembered drift centre and axes. */
@@ -148,7 +160,7 @@ function driftingState(
   const w = params.rotation;
   const sqrtStretch = Math.sqrt(params.stretch);
   const initialQ = { x: params.initial.x, y: sqrtStretch * params.initial.y };
-  const { entryTime, driftTime } = driftTiming(params);
+  const { entryTime, driftTime } = driftTimingUnchecked(params);
   const inwardAt = (t: number): Vec2 => {
     const scale = Math.exp((-beta * t) / 2);
     const cos = Math.cos(w * t);
@@ -204,11 +216,10 @@ function driftingState(
 /** Drift velocity depends on elapsed time and remembered initialization. */
 export function velocityAt(time: number, params: Parameters): Vec2 {
   assertParameters(params);
-  if (!Number.isFinite(time) || time < 0)
-    throw new RangeError("Time must be finite and nonnegative.");
+  assertTime(time);
   return dynamicsOf(params) === "drift"
     ? driftingState(time, params).velocity
-    : field(sampleAt(time, params).point, params);
+    : fieldUnchecked(sampleAtUnchecked(time, params).point, params);
 }
 
 /** Stable matrix exponential for q1'=w*q2, q2'=-w*q1-d*q2. */
@@ -244,76 +255,200 @@ function dampedPoint(time: number, params: Parameters): Vec2 {
   };
 }
 
-/**
- * The exact solution in q = (x, sqrt(stretch) y) coordinates.
- * Analytic evaluation avoids time-step drift across the TCZ boundary.
- */
-export function sampleAt(time: number, params: Parameters): Sample {
-  assertParameters(params);
-  if (!Number.isFinite(time) || time < 0)
-    throw new RangeError("Time must be finite and nonnegative.");
+type DynamicsEvaluation = {
+  value: number;
+  residual: number;
+  positiveResidual: number;
+  derivative: number;
+  specialPoint?: Vec2;
+};
 
+function evaluateOutsideDecay(
+  time: number,
+  initialValue: number,
+  initialResidual: number,
+  initialPositive: number,
+  theta: number,
+  decay: number,
+): DynamicsEvaluation {
+  const positiveResidual = initialPositive * Math.exp(-decay * time);
+  // Keep the signed residual distinct from its positive part.
+  const residual = initialResidual > 0 ? positiveResidual : initialResidual;
+  const value = initialResidual > 0 ? theta + residual : initialValue;
+  return {
+    value,
+    residual,
+    positiveResidual,
+    derivative: -decay * positiveResidual,
+  };
+}
+
+function evaluateDrift(time: number, params: Parameters): DynamicsEvaluation {
+  const state = driftingState(time, params);
+  const value = state.value;
+  const residual = value - params.theta;
+  return {
+    specialPoint: state.point,
+    value,
+    residual,
+    positiveResidual: Math.max(0, residual),
+    derivative:
+      2 *
+      (state.point.x * state.velocity.x +
+        params.stretch * state.point.y * state.velocity.y),
+  };
+}
+
+function evaluateLasalle(
+  time: number,
+  params: Parameters,
+  beta: number,
+): DynamicsEvaluation {
+  const specialPoint = dampedPoint(time, params);
+  const value = potential(specialPoint, params);
+  const residual = value - params.theta;
+  return {
+    specialPoint,
+    value,
+    residual,
+    positiveResidual: Math.max(0, residual),
+    derivative: -2 * beta * params.stretch * specialPoint.y * specialPoint.y,
+  };
+}
+
+function evaluateInward(
+  time: number,
+  initialValue: number,
+  theta: number,
+  beta: number,
+): DynamicsEvaluation {
+  const value = initialValue * Math.exp(-beta * time);
+  const residual = value - theta;
+  return {
+    value,
+    residual,
+    positiveResidual: Math.max(0, residual),
+    derivative: -beta * value,
+  };
+}
+
+function evaluateOrbit(
+  initialValue: number,
+  theta: number,
+): DynamicsEvaluation {
+  const residual = initialValue - theta;
+  return {
+    value: initialValue,
+    residual,
+    positiveResidual: Math.max(0, residual),
+    derivative: 0,
+  };
+}
+
+function evaluateLogistic(
+  time: number,
+  params: Parameters,
+  dynamics: "outward" | "contained",
+  initialValue: number,
+  initialResidual: number,
+  beta: number,
+): DynamicsEvaluation {
+  const capacity = (dynamics === "contained" ? 1 : 1.6) * params.theta;
+  const exponential = Math.exp(-beta * time);
+  const denominator =
+    initialValue * -Math.expm1(-beta * time) + capacity * exponential;
+  let value = initialValue === 0 ? 0 : (capacity * initialValue) / denominator;
+  let derivative = beta * value * (1 - value / capacity);
+  if (dynamics === "contained") {
+    // Preserve the side of the boundary even when V rounds to theta.
+    const residual =
+      initialValue === 0
+        ? -params.theta
+        : (capacity * initialResidual * exponential) / denominator;
+    const positiveResidual = Math.max(0, residual);
+    value =
+      initialResidual < 0
+        ? Math.min(params.theta, value)
+        : initialResidual > 0
+          ? Math.max(params.theta, value)
+          : params.theta;
+    derivative = (-beta * value * residual) / params.theta;
+    return { value, residual, positiveResidual, derivative };
+  }
+  const residual = value - params.theta;
+  return {
+    value,
+    residual,
+    positiveResidual: Math.max(0, residual),
+    derivative,
+  };
+}
+
+function evaluateDynamics(
+  time: number,
+  params: Parameters,
+  dynamics: Dynamics,
+  initialValue: number,
+  initialResidual: number,
+  initialPositive: number,
+  beta: number,
+): DynamicsEvaluation {
+  switch (dynamics) {
+    case "normal":
+      return evaluateOutsideDecay(
+        time,
+        initialValue,
+        initialResidual,
+        initialPositive,
+        params.theta,
+        beta,
+      );
+    case "slow":
+      return evaluateOutsideDecay(
+        time,
+        initialValue,
+        initialResidual,
+        initialPositive,
+        params.theta,
+        params.alpha * 0.35,
+      );
+    case "drift":
+      return evaluateDrift(time, params);
+    case "lasalle":
+      return evaluateLasalle(time, params, beta);
+    case "inward":
+      return evaluateInward(time, initialValue, params.theta, beta);
+    case "orbit":
+      return evaluateOrbit(initialValue, params.theta);
+    case "outward":
+    case "contained":
+      return evaluateLogistic(
+        time,
+        params,
+        dynamics,
+        initialValue,
+        initialResidual,
+        beta,
+      );
+  }
+}
+
+function sampleAtUnchecked(time: number, params: Parameters): Sample {
   const initialValue = potential(params.initial, params);
   const initialResidual = initialValue - params.theta;
   const initialPositive = Math.max(0, initialResidual);
   const beta = params.alpha * (1 + params.extraDecay);
   const dynamics = dynamicsOf(params);
-  const decay = dynamics === "slow" ? params.alpha * 0.35 : beta;
-  let positiveResidual = initialPositive * Math.exp(-decay * time);
-  // Keep the signed residual distinct from its positive part.
-  let residual = initialResidual > 0 ? positiveResidual : initialResidual;
-  let value = initialResidual > 0 ? params.theta + residual : initialValue;
-  let derivative = -decay * positiveResidual;
-  let specialPoint: Vec2 | undefined;
-  if (dynamics === "drift") {
-    const state = driftingState(time, params);
-    specialPoint = state.point;
-    value = state.value;
-    derivative =
-      2 *
-      (state.point.x * state.velocity.x +
-        params.stretch * state.point.y * state.velocity.y);
-  } else if (dynamics === "lasalle") {
-    specialPoint = dampedPoint(time, params);
-    value = potential(specialPoint, params);
-    derivative = -2 * beta * params.stretch * specialPoint.y * specialPoint.y;
-  } else if (dynamics === "inward") {
-    value = initialValue * Math.exp(-beta * time);
-    derivative = -beta * value;
-  } else if (dynamics === "orbit") {
-    value = initialValue;
-    derivative = 0;
-  } else if (dynamics === "outward" || dynamics === "contained") {
-    const capacity = (dynamics === "contained" ? 1 : 1.6) * params.theta;
-    const exponential = Math.exp(-beta * time);
-    const denominator =
-      initialValue * -Math.expm1(-beta * time) + capacity * exponential;
-    value = initialValue === 0 ? 0 : (capacity * initialValue) / denominator;
-    derivative = beta * value * (1 - value / capacity);
-    if (dynamics === "contained") {
-      // Preserve the side of the boundary even when V rounds to theta.
-      residual =
-        initialValue === 0
-          ? -params.theta
-          : (capacity * initialResidual * exponential) / denominator;
-      positiveResidual = Math.max(0, residual);
-      value =
-        initialResidual < 0
-          ? Math.min(params.theta, value)
-          : initialResidual > 0
-            ? Math.max(params.theta, value)
-            : params.theta;
-      derivative = (-beta * value * residual) / params.theta;
-    }
-  }
-  if (
-    dynamics !== "normal" &&
-    dynamics !== "slow" &&
-    dynamics !== "contained"
-  ) {
-    residual = value - params.theta;
-    positiveResidual = Math.max(0, residual);
-  }
+  const { value, residual, positiveResidual, derivative, specialPoint } =
+    evaluateDynamics(
+      time,
+      params,
+      dynamics,
+      initialValue,
+      initialResidual,
+      initialPositive,
+      beta,
+    );
   const scale = initialValue > 0 ? Math.sqrt(value / initialValue) : 0;
   const cos = Math.cos(params.rotation * time);
   const sin = Math.sin(params.rotation * time);
@@ -345,36 +480,69 @@ export function sampleAt(time: number, params: Parameters): Sample {
   };
 }
 
-/** Locally Lipschitz field: radial decay outside, level-set rotation everywhere. */
-export function field(point: Vec2, params: Parameters): Vec2 {
+/**
+ * The exact solution in q = (x, sqrt(stretch) y) coordinates.
+ * Analytic evaluation avoids time-step drift across the TCZ boundary.
+ */
+export function sampleAt(time: number, params: Parameters): Sample {
   assertParameters(params);
-  if (dynamicsOf(params) === "drift") {
+  assertTime(time);
+  return sampleAtUnchecked(time, params);
+}
+
+function radialRate(
+  dynamics: Exclude<Dynamics, "drift" | "lasalle">,
+  value: number,
+  params: Parameters,
+  beta: number,
+): number {
+  switch (dynamics) {
+    case "normal":
+      return value > params.theta
+        ? (-beta * (value - params.theta)) / (2 * value)
+        : 0;
+    case "slow":
+      return value > params.theta
+        ? (-params.alpha * 0.35 * (value - params.theta)) / (2 * value)
+        : 0;
+    case "inward":
+      return -beta / 2;
+    case "orbit":
+      return 0;
+    case "outward":
+      return (beta * (1 - value / (1.6 * params.theta))) / 2;
+    case "contained":
+      return (beta * (1 - value / params.theta)) / 2;
+  }
+}
+
+function fieldUnchecked(point: Vec2, params: Parameters): Vec2 {
+  const dynamics = dynamicsOf(params);
+  if (dynamics === "drift") {
     throw new RangeError(
       "Drift has velocity and memory; use velocityAt(time, params), not a position-only field.",
     );
   }
-  const value = potential(point, params);
   const beta = params.alpha * (1 + params.extraDecay);
-  const dynamics = dynamicsOf(params);
-  const decay = dynamics === "slow" ? params.alpha * 0.35 : beta;
-  let radial =
-    value > params.theta ? (-decay * (value - params.theta)) / (2 * value) : 0;
   const sqrtStretch = Math.sqrt(params.stretch);
-  if (dynamics === "lasalle")
+  if (dynamics === "lasalle") {
     return {
       x: params.rotation * sqrtStretch * point.y,
       y: (-params.rotation * point.x) / sqrtStretch - beta * point.y,
     };
-  if (dynamics === "inward") radial = -beta / 2;
-  if (dynamics === "orbit") radial = 0;
-  if (dynamics === "outward")
-    radial = (beta * (1 - value / (1.6 * params.theta))) / 2;
-  if (dynamics === "contained")
-    radial = (beta * (1 - value / params.theta)) / 2;
+  }
+  const value = potential(point, params);
+  const radial = radialRate(dynamics, value, params, beta);
   return {
     x: radial * point.x - params.rotation * sqrtStretch * point.y,
     y: radial * point.y + (params.rotation * point.x) / sqrtStretch,
   };
+}
+
+/** Locally Lipschitz field: radial decay outside, level-set rotation everywhere. */
+export function field(point: Vec2, params: Parameters): Vec2 {
+  assertParameters(params);
+  return fieldUnchecked(point, params);
 }
 
 export function potentialDerivative(point: Vec2, params: Parameters): number {
@@ -391,7 +559,8 @@ export function boundaryDerivative(params: Parameters): number {
 export function trajectory(params: Parameters, steps = 240): Sample[] {
   if (!Number.isInteger(steps) || steps < 1)
     throw new RangeError("Steps must be a positive integer.");
+  assertParameters(params);
   return Array.from({ length: steps + 1 }, (_, index) =>
-    sampleAt((DURATION * index) / steps, params),
+    sampleAtUnchecked((DURATION * index) / steps, params),
   );
 }

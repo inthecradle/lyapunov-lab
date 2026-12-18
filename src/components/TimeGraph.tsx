@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import {
   DURATION,
   guarantees,
@@ -7,87 +15,123 @@ import {
   sampleAt,
   trajectory,
   type Parameters,
+  type Sample,
 } from "../model/lyapunov";
 import type { MathId } from "../interaction";
+import {
+  clamp,
+  clientToSvgPoint,
+  handleActivationKey,
+  pointsToPath,
+} from "../utils/svg";
 
 type Props = {
   params: Parameters;
   time: number;
+  current?: Sample;
+  validity?: ReturnType<typeof guarantees>;
   active: MathId | null;
   onSelect: (id: MathId) => void;
   onTimeChange: (time: number) => void;
 };
+
+const LEFT = 48;
+const RIGHT = 454;
+const TOP = 22;
+const BOTTOM = 212;
+const px = (t: number) => LEFT + (t / DURATION) * (RIGHT - LEFT);
+
 export default function TimeGraph({
   params,
   time,
+  current: providedCurrent,
+  validity: providedValidity,
   active,
   onSelect,
   onTimeChange,
 }: Props) {
+  const uid = useId().replace(/:/g, "");
   const [view, setView] = useState<"y" | "V">("y");
   const dynamics = dynamicsOf(params);
-  const validComparison = guarantees(params).comparison;
+  const validity = useMemo(
+    () => providedValidity ?? guarantees(params),
+    [providedValidity, params],
+  );
+  const validComparison = validity.comparison;
   const isLasalle = dynamics === "lasalle";
-  const entryTime = dynamics === "drift" ? driftTiming(params).entryTime : null;
+  const entryTime = useMemo(
+    () => (dynamics === "drift" ? driftTiming(params).entryTime : null),
+    [dynamics, params],
+  );
   useEffect(() => {
     setView(dynamics === "lasalle" ? "V" : "y");
   }, [dynamics]);
   const svgRef = useRef<SVGSVGElement>(null);
   const points = useMemo(() => trajectory(params, 240), [params]);
-  const current = sampleAt(time, params);
+  const current = providedCurrent ?? sampleAt(time, params);
   const initial = points[0];
   const outside = initial.residual > 1e-10;
   const showComparison = outside && !isLasalle;
-  const left = 48,
-    right = 454,
-    top = 22,
-    bottom = 212;
-  const low =
-    view === "y" ? Math.min(-0.12, ...points.map((p) => p.residual * 1.18)) : 0;
-  const high = Math.max(
-    ...points.map((p) => (view === "V" ? p.value * 1.12 : p.residual * 1.14)),
-    view === "V" ? params.theta * 1.3 : 1,
-  );
-  const px = (t: number) => left + (t / DURATION) * (right - left);
+  const { low, high, actualPath, boundPath } = useMemo(() => {
+    const lowValue =
+      view === "y"
+        ? Math.min(-0.12, ...points.map((p) => p.residual * 1.18))
+        : 0;
+    const highValue = Math.max(
+      ...points.map((p) => (view === "V" ? p.value * 1.12 : p.residual * 1.14)),
+      view === "V" ? params.theta * 1.3 : 1,
+    );
+    const toY = (v: number) =>
+      BOTTOM - ((v - lowValue) / (highValue - lowValue)) * (BOTTOM - TOP);
+    const actual = pointsToPath(
+      points.map((p) => ({
+        x: px(p.time),
+        y: toY(view === "V" ? p.value : p.residual),
+      })),
+    );
+    const bound = pointsToPath(
+      points.map((p) => ({
+        x: px(p.time),
+        y: toY(p.bound + (view === "V" ? params.theta : 0)),
+      })),
+    );
+    return {
+      low: lowValue,
+      high: highValue,
+      actualPath: actual,
+      boundPath: bound,
+    };
+  }, [points, view, params.theta]);
   const py = (value: number) =>
-    bottom - ((value - low) / (high - low)) * (bottom - top);
+    BOTTOM - ((value - low) / (high - low)) * (BOTTOM - TOP);
   const value = view === "y" ? current.residual : current.value;
-  const path = (bound: boolean) =>
-    points
-      .map(
-        (p, i) =>
-          `${i ? "L" : "M"}${px(p.time).toFixed(2)},${py(bound ? p.bound + (view === "V" ? params.theta : 0) : view === "V" ? p.value : p.residual).toFixed(2)}`,
-      )
-      .join(" ");
-  const actualPath = path(false);
   const selectCurve = (id: MathId) => ({
     role: "button" as const,
     tabIndex: 0,
-    onPointerDown: (event: React.PointerEvent<SVGPathElement>) =>
+    onPointerDown: (event: PointerEvent<SVGPathElement>) =>
       event.stopPropagation(),
     onClick: () => onSelect(id),
-    onKeyDown: (event: React.KeyboardEvent<SVGPathElement>) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onSelect(id);
-      }
+    onKeyDown: (event: KeyboardEvent<SVGPathElement>) => {
+      handleActivationKey(event, () => onSelect(id));
     },
     style: { cursor: "pointer" },
   });
   const seek = (event: PointerEvent<SVGSVGElement>) => {
-    const matrix = svgRef.current?.getScreenCTM();
-    if (!matrix) return;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(
-      matrix.inverse(),
+    const point = clientToSvgPoint(
+      svgRef.current,
+      event.clientX,
+      event.clientY,
     );
+    if (!point) return;
     onTimeChange(
-      Math.max(
-        0,
-        Math.min(DURATION, ((point.x - left) / (right - left)) * DURATION),
-      ),
+      clamp(((point.x - LEFT) / (RIGHT - LEFT)) * DURATION, 0, DURATION),
     );
   };
   const tangent = `M ${px(time - 0.6)},${py(value - 0.6 * current.derivative)} L ${px(time + 0.6)},${py(value + 0.6 * current.derivative)}`;
+  const clipId = `${uid}-clip`;
+  const playedId = `${uid}-played`;
+  const fillId = `${uid}-fill`;
+
   return (
     <>
       <div className="graph-readout">
@@ -129,18 +173,18 @@ export default function TimeGraph({
         }}
       >
         <defs>
-          <clipPath id="graph-clip">
-            <rect x={left} y={top} width={right - left} height={bottom - top} />
+          <clipPath id={clipId}>
+            <rect x={LEFT} y={TOP} width={RIGHT - LEFT} height={BOTTOM - TOP} />
           </clipPath>
-          <clipPath id="graph-played">
+          <clipPath id={playedId}>
             <rect
-              x={left}
-              y={top}
-              width={px(time) - left}
-              height={bottom - top}
+              x={LEFT}
+              y={TOP}
+              width={px(time) - LEFT}
+              height={BOTTOM - TOP}
             />
           </clipPath>
-          <linearGradient id="graph-fill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
             <stop stopColor="#65e6d0" stopOpacity=".14" />
             <stop offset="1" stopColor="#65e6d0" stopOpacity="0" />
           </linearGradient>
@@ -150,13 +194,13 @@ export default function TimeGraph({
           return (
             <g key={i}>
               <line
-                x1={left}
-                x2={right}
+                x1={LEFT}
+                x2={RIGHT}
                 y1={py(v)}
                 y2={py(v)}
                 className="grid-line"
               />
-              <text x={left - 10} y={py(v) + 4} textAnchor="end">
+              <text x={LEFT - 10} y={py(v) + 4} textAnchor="end">
                 {v.toFixed(1)}
               </text>
             </g>
@@ -167,19 +211,19 @@ export default function TimeGraph({
             <line
               x1={px(t)}
               x2={px(t)}
-              y1={top}
-              y2={bottom}
+              y1={TOP}
+              y2={BOTTOM}
               className="grid-line"
             />
-            <text x={px(t)} y={bottom + 22} textAnchor="middle">
+            <text x={px(t)} y={BOTTOM + 22} textAnchor="middle">
               {t}
             </text>
           </g>
         ))}
-        <text x={right + 8} y={bottom + 22}>
+        <text x={RIGHT + 8} y={BOTTOM + 22}>
           t
         </text>
-        <g clipPath="url(#graph-clip)">
+        <g clipPath={`url(#${clipId})`}>
           {entryTime !== null && entryTime > 0 && entryTime <= DURATION && (
             <g
               data-testid="entry-marker"
@@ -189,15 +233,15 @@ export default function TimeGraph({
               <line
                 x1={px(entryTime)}
                 x2={px(entryTime)}
-                y1={top}
-                y2={bottom}
+                y1={TOP}
+                y2={BOTTOM}
                 stroke="#91caff"
                 strokeDasharray="3 4"
                 opacity=".6"
               />
               <text
-                x={Math.min(right - 66, px(entryTime) + 5)}
-                y={top + 12}
+                x={Math.min(RIGHT - 66, px(entryTime) + 5)}
+                y={TOP + 12}
                 fill="#91caff"
               >
                 TCZ到達
@@ -205,20 +249,20 @@ export default function TimeGraph({
             </g>
           )}
           <line
-            x1={left}
-            x2={right}
+            x1={LEFT}
+            x2={RIGHT}
             y1={py(view === "V" ? params.theta : 0)}
             y2={py(view === "V" ? params.theta : 0)}
             stroke="#617683"
             strokeDasharray="3 5"
           />
           <path
-            d={`${actualPath} L${right},${py(view === "V" ? params.theta : 0)} L${left},${py(view === "V" ? params.theta : 0)} Z`}
-            fill="url(#graph-fill)"
+            d={`${actualPath} L${RIGHT},${py(view === "V" ? params.theta : 0)} L${LEFT},${py(view === "V" ? params.theta : 0)} Z`}
+            fill={`url(#${fillId})`}
           />
           {showComparison && (
             <path
-              d={path(true)}
+              d={boundPath}
               fill="none"
               stroke={validComparison ? "#8da7ff" : "#8794a2"}
               strokeWidth={
@@ -239,13 +283,13 @@ export default function TimeGraph({
             fill="none"
             stroke="#65e6d0"
             strokeWidth={active === view ? 3.5 : 2.5}
-            clipPath="url(#graph-played)"
+            clipPath={`url(#${playedId})`}
           />
           <line
             x1={px(time)}
             x2={px(time)}
-            y1={top}
-            y2={bottom}
+            y1={TOP}
+            y2={BOTTOM}
             stroke="#dce6f5"
             opacity=".3"
           />
@@ -275,7 +319,7 @@ export default function TimeGraph({
           />
           {showComparison && (
             <path
-              d={path(true)}
+              d={boundPath}
               fill="none"
               stroke="transparent"
               strokeWidth="12"
@@ -329,7 +373,7 @@ export default function TimeGraph({
       </div>
       {!outside && (
         <p className="inline-note">
-          {guarantees(params).forwardInvariant
+          {validity.forwardInvariant
             ? "初期状態はTCZ内です。この場ではTCZ内を保ちます。"
             : "初期状態はTCZ内ですが、この場では外へ出る場合があります。"}
         </p>

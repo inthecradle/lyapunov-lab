@@ -11,6 +11,11 @@ import {
   COLLECTIVE_COLORS as COLORS,
   type CollectiveFocus,
 } from "./collectivePresentation";
+import {
+  arrowKeyDelta,
+  clientToSvgPoint,
+  handleActivationKey,
+} from "../utils/svg";
 
 const px = (value: number) => 48 + value * 330;
 const py = (value: number) => 370 - value * 330;
@@ -46,11 +51,8 @@ export default function CollectiveStateSpace2D({
     event: ReactPointerEvent<SVGSVGElement>,
     index: number,
   ) => {
-    const matrix = svg.current?.getScreenCTM();
-    if (!matrix) return;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(
-      matrix.inverse(),
-    );
+    const point = clientToSvgPoint(svg.current, event.clientX, event.clientY);
+    if (!point) return;
     onMove(index, { x: (point.x - 48) / 330, y: (370 - point.y) / 330 });
   };
   return (
@@ -185,10 +187,7 @@ export default function CollectiveStateSpace2D({
             aria-pressed={focus === `pair${i}`}
             onClick={() => onFocus(`pair${i}`)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onFocus(`pair${i}`);
-              }
+              handleActivationKey(e, () => onFocus(`pair${i}`));
             }}
           >
             <line
@@ -237,19 +236,13 @@ export default function CollectiveStateSpace2D({
             onEditStart();
           }}
           onKeyDown={(e) => {
-            const delta = e.shiftKey ? 0.1 : 0.02;
-            const offsets: Record<string, Point> = {
-              ArrowLeft: { x: -delta, y: 0 },
-              ArrowRight: { x: delta, y: 0 },
-              ArrowUp: { x: 0, y: delta },
-              ArrowDown: { x: 0, y: -delta },
-            };
-            if (offsets[e.key]) {
+            const offset = arrowKeyDelta(e.key, e.shiftKey ? 0.1 : 0.02);
+            if (offset) {
               e.preventDefault();
               onSelect(i);
               onMove(i, {
-                x: parameters.initial[i].x + offsets[e.key].x,
-                y: parameters.initial[i].y + offsets[e.key].y,
+                x: parameters.initial[i].x + offset.x,
+                y: parameters.initial[i].y + offset.y,
               });
             }
           }}
